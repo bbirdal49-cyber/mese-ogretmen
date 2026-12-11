@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   var A = window.OGR_AYAR;
-  var APP_SURUM = '0.18.6'; // bu dosyanın kendi sürümü; config.js'teki SURUM ile eşleşmezse eski dosya kalmıştır
+  var APP_SURUM = '0.18.8'; // bu dosyanın kendi sürümü; config.js'teki SURUM ile eşleşmezse eski dosya kalmıştır
   var K = { okul: 'ogr_okul', kod: 'ogr_kod', cihaz: 'ogr_cihaz', onb: 'ogr_onbellek', tema: 'ogr_tema', ac: 'ogr_ac', fs: 'ogr_fs', gizle: 'ogr_gizle', notlar: 'ogr_notlar', gorulen: 'ogr_gorulen', acilis: 'ogr_acilis', gun: 'ogr_gun', son: 'ogr_son', isl: 'ogr_islendi', basla: 'ogr_basla', okudum: 'ogr_okudum', ipucu: 'ogr_ipucu', kd: 'ogr_kd' };
   var MESAJ = {
     okul: 'Okul kodu hatalı. Tekrar dene.',
@@ -743,8 +743,22 @@
   function nobGrupla(l) { if (!l.some(function (k) { return k.v === 'o'; })) return l; var s = l.filter(function (k) { return k.v !== 'o'; }), o = l.filter(function (k) { return k.v === 'o'; }), r = []; if (s.length) { r.push({ __b: 'Sabah' }); r = r.concat(s); } r.push({ __b: 'Öğle' }); return r.concat(o); }
   function nobSirala(l) { if (!l.some(function (k) { return k && k.v === 'o'; })) return l; return l.filter(function (k) { return k.v !== 'o'; }).concat(l.filter(function (k) { return k.v === 'o'; })); }
   function nobEt(k, l) { var yer = k.yer || '·'; return l.some(function (x) { return x && x.v === 'o'; }) ? [yer, k.v === 'o' ? 'Öğle' : 'Sabah'] : yer; }
+  // 0.18.7: yayındaki nöbet listesi bugünü KAPSAMIYORSA (panel uzun süredir güncellenmemiş: onaylı dönemin son günü geçmiş) boş bırakma, açıkça söyle.
+  function yayinZStr(z) { var m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(String(z || '')); return m ? m[3] + '.' + m[2] + ' ' + m[4] + ':' + m[5] : ''; }
+  function nobetEskiMi(y, ds) {
+    var nb = ortak(y, 'nobetciler'); if (!nb) return null;
+    var son = '', i, g;
+    if (Array.isArray(nb.gunler)) for (i = 0; i < nb.gunler.length; i++) { g = nb.gunler[i]; if (g && typeof g.tarih === 'string' && g.tarih > son) son = g.tarih; }
+    if (typeof nb.tarih === 'string' && nb.tarih > son) son = nb.tarih;
+    if (!son || ds <= son) return null;
+    var o = y && y.ortak && y.ortak.nobetciler; return { z: yayinZStr(o && o.z) };
+  }
   function sNobetci(C) {
     var nbl = nobetListe(C.y, C.gb.ds);
+    if (!nbl.length && C.gb.tip === 'ders') {
+      var es = nobetEskiMi(C.y, C.gb.ds);
+      if (es) return '<div class="sec" data-k="nobet">' + secH('Bugün nöbetçi', 'liste güncel değil') + '<div class="rows"><div class="rw nbes"><div class="a"><b>Bugünün nöbetçi listesi henüz yayında değil</b><span class="s">Okul yönetimi güncelleyince burada görünür' + (es.z ? ' · son güncelleme ' + es.z : '') + '</span></div></div></div></div>';
+    }
     if (!nbl.length || C.gb.tip !== 'ders') return '';
     return '<div class="sec" data-k="nobet">' + secH('Bugün nöbetçi', nbl.length + ' kişi') + '<div class="rows">' + nobGrupla(nbl).map(function (k) {
       if (k.__b) return '<div style="font-size:11px;font-weight:700;opacity:.7;padding:8px 2px 2px;">' + esc(k.__b) + '</div>';
@@ -1502,7 +1516,10 @@
       for (var gi = 0; gi < 5; gi++) for (var hi = 0; hi < 12; hi++) { var h = okHuc(d, sn, gi, hi); if (h && h.ogr && okAra(h.ders).indexOf('reh') === 0 && !k[h.ogr]) { k[h.ogr] = 1; n++; } }
       if (n === 1) { var o = Object.keys(k)[0]; rs[String(sn.ad)] = o; (ro[o] = ro[o] || []).push(String(sn.ad)); }
     });
-    OKC = { d: d, m: m, adlar: Object.keys(m).sort(function (a, b) { return a.localeCompare(b, 'tr'); }), rs: rs, ro: ro };
+    // 0.18.8: idareciler (yayındaki okul programının `idare` listesi = ogretmenler dizisine indeksler). Yoksa boş küme (eski veri/sunucu).
+    var idr = Object.create(null);
+    (Array.isArray(d.idare) ? d.idare : []).forEach(function (i) { var n = d.ogretmenler[i]; if (n != null) idr[String(n)] = 1; });
+    OKC = { d: d, m: m, adlar: Object.keys(m).sort(function (a, b) { return a.localeCompare(b, 'tr'); }), rs: rs, ro: ro, idr: idr };
     return OKC;
   }
   function okRehMetin(X, n) { var l = X.ro && X.ro[n]; return l && l.length ? ' · ' + l.join(', ') + ' rehberi' : ''; }
@@ -1653,7 +1670,7 @@
     var nbl = {}; nobetListe(C.y, C.gb.ds).forEach(function (k) { nbl[norm(k.ad)] = 1; });
     var dolT = {}; topluDoldurma(C.y, C.gb.ds).forEach(function (x) { dolT[norm(x.giren)] = 1; });
     var yok = [];
-    X.adlar.forEach(function (nm, ix) { if (okBugunSay(X.m[nm], z.gi) === 0) yok.push({ n: nm, ix: ix, et: nbl[norm(nm)] ? 'nöbetçi' : (dolT[norm(nm)] ? 'doldurmada' : '') }); });
+    X.adlar.forEach(function (nm, ix) { if (okBugunSay(X.m[nm], z.gi) === 0 && !(X.idr && X.idr[nm])) yok.push({ n: nm, ix: ix, et: nbl[norm(nm)] ? 'nöbetçi' : (dolT[norm(nm)] ? 'doldurmada' : '') }); });
     yok.sort(function (a, b) { return a.n.localeCompare(b.n, 'tr'); });
     bos.ust = '<div class="obk"><details class="obkart oyok"><summary>Bugün dersi olmayanlar <span class="okn">' + yok.length + '</span></summary><p class="obnot">Okulda olmadıkları varsayılır; ders doldurma adayı sayılmazlar.</p>'
       + (yok.length ? '<div class="obch">' + yok.map(function (x) { return '<button type="button" data-ok="o:' + x.ix + '">' + esc(okKisa(x.n)) + (x.et ? '<small>' + x.et + '</small>' : '') + '</button>'; }).join('') + '</div>' : '') + '</details></div>';
@@ -1964,7 +1981,7 @@
         }
         h += '</tr>';
       }
-      return '<div id="sol">' + h + '</tbody></table></div></div>' + subeOgrBolumu(C, sn.ad, true) + '<p class="oknot" style="margin-top:10px">Bir öğretmene dokununca haftalık ders tablosu açılır.</p><div class="okpay">' + payBtn('sosube') + '</div><div class="okpay" style="margin-top:8px">' + pdfBtn('sosube', 'Haftalık programı PDF olarak al') + '</div></div>';
+      return '<div id="sol">' + h + '</tbody></table></div></div>' + '<div class="sogw">' + subeOgrBolumu(C, sn.ad, true) + '</div>' + '<p class="oknot" style="margin-top:10px">Bir öğretmene dokununca haftalık ders tablosu açılır.</p><div class="okpay">' + payBtn('sosube') + '</div><div class="okpay" style="margin-top:8px">' + pdfBtn('sosube', 'Haftalık programı PDF olarak al') + '</div></div>';
     }
     var kds = [], gr = {};
     d.siniflar.forEach(function (s2, ix) { if (!s2) return; var k = parseInt(s2.ad, 10) || 0; if (!gr[k]) { gr[k] = []; kds.push(k); } gr[k].push(ix); });
